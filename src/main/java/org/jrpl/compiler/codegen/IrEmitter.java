@@ -14,17 +14,74 @@ import java.util.List;
 
 import static org.objectweb.asm.Opcodes.*;
 
-// Emits bytecode instructions for IR nodes (used by ClassEmitter)
-// Translates each IR instruction into ASM calls on ExecStack, including
-// arithmetic ops, comparisons, and structured control flow (IfElse)
+/**
+ * Low-level backend that translates the compiler IR into JVM bytecode.
+ *
+ * {@code IrEmitter} is the bridge between the abstract, stack-based
+ * {@link org.jrpl.compiler.ir.Instruction IR} and the concrete instruction
+ * set of the JVM, accessed through the ASM {@link MethodVisitor} API.
+ * Each IR node is "lowered" into one or more JVM instructions that operate
+ * on the {@link org.jrpl.runtime.ExecStack} runtime.
+ *
+ * <p>Conceptually, the pipeline is:
+ *
+ * <pre>
+ *   RPL text
+ *       ↓
+ *     Tokens
+ *       ↓
+ *       IR (Instruction)
+ *       ↓
+ *   IrEmitter
+ *       ↓
+ *   JVM bytecode (ASM)
+ * </pre>
+ *
+ * <h2>Example</h2>
+ *
+ * Given the following IR:
+ *
+ * <pre>
+ *   [
+ *     PushConst(2.0),
+ *     PushConst(3.0),
+ *     BinOp(ADD)
+ *   ]
+ * </pre>
+ *
+ * {@code IrEmitter} will generate bytecode equivalent to:
+ *
+ * <pre>
+ *   s.push(2.0);
+ *   s.push(3.0);
+ *   s.add();
+ * </pre>
+ *
+ * At the ASM level, this becomes a sequence of {@code visitLdcInsn} and
+ * {@code visitMethodInsn} calls on the {@link MethodVisitor}.
+ *
+ * <p>This class is intentionally package-private and stateless: it is a pure
+ * code generator used internally by {@link ClassEmitter}.
+ */
 final class IrEmitter {
 
     // Prevent instantiation
     private IrEmitter() {
     }
 
-    // Emit a sequence of IR instructions using the given MethodVisitor
-    // Used internally by ClassEmitter
+    /**
+     * Emits a sequence of IR instructions as JVM bytecode.
+     *
+     * <p>Each {@link Instruction} in the list is dispatched to the corresponding
+     * emitter logic, which appends the appropriate ASM instructions to the
+     * provided {@link MethodVisitor}. Control-flow nodes such as
+     * {@link org.jrpl.compiler.ir.IfElse} are translated into labels and
+     * conditional jumps.
+     *
+     * @param ir the linear list of IR instructions to emit
+     * @param mv the ASM {@link MethodVisitor} that receives the generated
+     *           bytecode for the {@code run(ExecStack)} method
+     */
     static void emit(List<Instruction> ir, MethodVisitor mv) {
 
         // Dispatch each IR instruction to the corresponding emit method
