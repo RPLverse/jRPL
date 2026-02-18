@@ -53,7 +53,7 @@ public final class ClassEmitter {
 
         // Setup ClassWriter and start class definition
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
-        cw.visit(V17, ACC_PUBLIC | ACC_SUPER, internalClassName, null, "java/lang/Object", null);
+        cw.visit(V21, ACC_PUBLIC | ACC_SUPER, internalClassName, null, "java/lang/Object", null);
 
         // Public no-arg constructor equivalent to "public Demo() { super(); }"
         MethodVisitor ctor = cw.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null);

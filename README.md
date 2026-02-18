@@ -6,7 +6,7 @@ An RPL to bytecode compiler.
 The project was created as an exercise for the *Software Development Methods* exam (MSc in Computer Engineering) and keeps a simple, extensible architecture.
 
 ### Prerequisites
-- JDK (recommended 17+)
+- JDK (recommended 21+)
 - Gradle Wrapper
 
 ### Build
