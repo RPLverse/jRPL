@@ -1,7 +1,6 @@
 /*
  * Copyright (c) 2025 Massimo Costantini.
  * Licensed under the Apache License, Version 2.0.
- * See the LICENSE file in the project root for full license information.
  */
 
 package org.jrpl.compiler.lexer;
@@ -14,190 +13,196 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Minimal lexer for jRPL.
+ * Lexer converts raw source text into a stream of tokens.
  *
- * <p>Recognizes:
- * <ul>
- *   <li>Delimiters: {@code <<} {@code >>}</li>
- *   <li>Keywords: {@code IF}, {@code THEN}, {@code ELSE}, {@code END}, {@code DROP}, {@code DUP}, {@code SWAP}</li>
- *   <li>Operators:
- *     {@code +}, {@code -}, {@code *}, {@code /}, {@code ^},
- *     {@literal >}, {@literal <}, {@code >=}, {@code <=}, {@code ==}, {@code !=}
- *   </li>
- *   <li>Numbers: integer and decimal</li>
- *   <li>Line comments starting with {@code ';'} until newline</li>
- * </ul>
+ * Supports:
+ *  - Signed numbers (+5, -5)
+ *  - Decimal numbers
+ *  - Scientific notation (1e-3, 1.2E+5)
  */
 public final class Lexer {
-    private final Source src;
 
-    /**
-     * Creates a new lexer over the given source string.
-     *
-     * @param source source code to tokenize
-     */
-    public Lexer(String source) {
-        this.src = new Source(source);
+    private final Source source;
+
+    public Lexer(String input) {
+        this.source = new Source(input);
     }
 
-    /**
-     * Lexes the entire input and returns the list of tokens.
-     *
-     * <p>The returned list always ends with an {@code EOF} token.
-     *
-     * @return the complete token list
-     */
     public List<Token> lex() {
 
-        // Scan input until EOF, emitting tokens
-        List<Token> out = new ArrayList<>();
-        while (!src.eof()) {
-            skipWhitespaceAndComments();
-            if (src.eof()) break;
+        List<Token> tokens = new ArrayList<>();
 
-            // Mark token start and read current character
-            Position start = src.position();
-            char c = src.cursor();
+        while (!source.eof()) {
 
-            // Delimiters and multi-char operators starting with '<'
-            if (c == '<') {
-                src.next();
-                if (src.match('<')) {
-                    out.add(Token.of(TokenType.LSHIFT, "<<", span(start)));
-                } else if (src.match('=')) {
-                    out.add(Token.of(TokenType.LE, "<=", span(start)));
-                } else {
-                    out.add(Token.of(TokenType.LT, "<", span(start)));
+            if (Character.isWhitespace(source.cursor())) {
+                source.next();
+                continue;
+            }
+
+            if (source.cursor() == ';') {
+                skipLineComment();
+                continue;
+            }
+
+            if (source.cursor() == '<') {
+                Position start = source.position();
+                source.next();
+
+                if (!source.eof() && source.cursor() == '<') {
+                    source.next();
+                    tokens.add(new Token(
+                            TokenKind.PROGRAM_START,
+                            source.slice(start),
+                            new Span(start, source.position())));
+                    continue;
                 }
+
+                tokens.add(new Token(
+                        TokenKind.SYMBOL,
+                        source.slice(start),
+                        new Span(start, source.position())));
                 continue;
             }
 
-            // Delimiters and multi-char operators starting with '>'
-            if (c == '>') {
-                src.next();
-                if (src.match('>')) {
-                    out.add(Token.of(TokenType.RSHIFT, ">>", span(start)));
-                } else if (src.match('=')) {
-                    out.add(Token.of(TokenType.GE, ">=", span(start)));
-                } else {
-                    out.add(Token.of(TokenType.GT, ">", span(start)));
+            if (source.cursor() == '>') {
+                Position start = source.position();
+                source.next();
+
+                if (!source.eof() && source.cursor() == '>') {
+                    source.next();
+                    tokens.add(new Token(
+                            TokenKind.PROGRAM_END,
+                            source.slice(start),
+                            new Span(start, source.position())));
+                    continue;
                 }
+
+                tokens.add(new Token(
+                        TokenKind.SYMBOL,
+                        source.slice(start),
+                        new Span(start, source.position())));
                 continue;
             }
 
-            // Equality
-            if (c == '=') {
-                src.next();
-                if (src.match('=')) {
-                    out.add(Token.of(TokenType.EQ, "==", span(start)));
-                } else {
-                    throw error("Unexpected '='; did you mean '=='?", start);
+            // ========================================================
+            // Signed number handling
+            // ========================================================
+
+            if (source.cursor() == '+' || source.cursor() == '-') {
+
+                Position start = source.position();
+                char sign = source.cursor();
+                source.next();
+
+                // If next is digit → it's a signed number
+                if (!source.eof() && Character.isDigit(source.cursor())) {
+                    tokens.add(readNumber(start));
+                    continue;
                 }
+
+                // Otherwise it's just a symbol
+                tokens.add(new Token(
+                        TokenKind.SYMBOL,
+                        source.slice(start),
+                        new Span(start, source.position())));
                 continue;
             }
 
-            // Inequality
-            if (c == '!') {
-                src.next();
-                if (src.match('=')) {
-                    out.add(Token.of(TokenType.NE, "!=", span(start)));
-                } else {
-                    throw error("Unexpected '!'; did you mean '!='?", start);
-                }
+            // Number starting with digit
+            if (Character.isDigit(source.cursor())) {
+                tokens.add(readNumber(source.position()));
                 continue;
             }
 
-            // Single-char operators
-            if (c == '+') { src.next(); out.add(Token.of(TokenType.PLUS, "+", span(start))); continue; }
-            if (c == '-') { src.next(); out.add(Token.of(TokenType.MINUS, "-", span(start))); continue; }
-            if (c == '*') { src.next(); out.add(Token.of(TokenType.STAR,  "*", span(start))); continue; }
-            if (c == '/') { src.next(); out.add(Token.of(TokenType.SLASH, "/", span(start))); continue; }
-            if (c == '^') { src.next(); out.add(Token.of(TokenType.CARET, "^", span(start))); continue; }
-
-            // Numbers
-            if (Character.isDigit(c)) {
-                out.add(readNumber(start));
+            if (Character.isAlphabetic(source.cursor())) {
+                tokens.add(readWord());
                 continue;
             }
 
-            // Identifiers (keywords)
-            if (Character.isLetter(c)) {
-                out.add(readKeyword(start));
-                continue;
-            }
-
-            // Unexpected character
-            throw error("Unexpected character: '" + c + "'", start);
+            tokens.add(readSymbol());
         }
 
-        // Always append EOF
-        out.add(Token.of(TokenType.EOF, "", span(src.position())));
-        return out;
+        return tokens;
     }
 
-    // Skip whitespace and ';' line comments
-    private void skipWhitespaceAndComments() {
-        while (!src.eof()) {
-            char c = src.cursor();
-            if (Character.isWhitespace(c)) { src.next(); continue; }
-            if (c == ';') { 
-                while (!src.eof() && src.next() != '\n') {
-                }
-                continue;
-            }
-            break;
-        }
-    }
+    // ============================================================
+    // Number reader
+    // ============================================================
 
-    // Read a NUMBER token (integer or decimal)
     private Token readNumber(Position start) {
-        boolean sawDot = false;
-        while (!src.eof()) {
-            char ch = src.cursor();
-            if (Character.isDigit(ch)) {
-                src.next();
-            } else if (ch == '.' && !sawDot) {
-                sawDot = true;
-                src.next();
-            } else {
-                break;
+
+        // Integer part
+        while (!source.eof() && Character.isDigit(source.cursor())) {
+            source.next();
+        }
+
+        // Fractional part
+        if (!source.eof() && source.cursor() == '.') {
+            source.next();
+
+            while (!source.eof() && Character.isDigit(source.cursor())) {
+                source.next();
             }
         }
-        String lexeme = src.slice(start);
-        double value = Double.parseDouble(lexeme);
-        return Token.number(lexeme, value, new Span(start, src.position()));
-    }
 
-    // Read an identifier and classify it as a keyword
-    private Token readKeyword(Position start) {
-        while (!src.eof()) {
-            char ch = src.cursor();
-            if (Character.isLetterOrDigit(ch) || ch == '_') {
-                src.next();
-            } else break;
+        // Scientific notation
+        if (!source.eof()
+                && (source.cursor() == 'e' || source.cursor() == 'E')) {
+
+            source.next();
+
+            if (!source.eof()
+                    && (source.cursor() == '+' || source.cursor() == '-')) {
+                source.next();
+            }
+
+            while (!source.eof() && Character.isDigit(source.cursor())) {
+                source.next();
+            }
         }
-        String word = src.slice(start);
-        String upper = word.toUpperCase();
-        TokenType tt = switch (upper) {
-            case "IF"   -> TokenType.IF;
-            case "THEN" -> TokenType.THEN;
-            case "ELSE" -> TokenType.ELSE;
-            case "END"  -> TokenType.END;
-            case "DROP" -> TokenType.DROP;
-            case "DUP"  -> TokenType.DUP;
-            case "SWAP" -> TokenType.SWAP;
-            default -> throw error("Unknown identifier: " + word, start);
-        };
-        return Token.of(tt, word, new Span(start, src.position()));
+
+        return new Token(
+                TokenKind.NUMBER,
+                source.slice(start),
+                new Span(start, source.position()));
     }
 
-    // Create a span from a start position to the current cursor
-    private Span span(Position start) {
-        return new Span(start, src.position());
+    // ============================================================
+    // Other token readers
+    // ============================================================
+
+    private Token readWord() {
+
+        Position start = source.position();
+
+        while (!source.eof() && Character.isAlphabetic(source.cursor())) {
+            source.next();
+        }
+
+        return new Token(
+                TokenKind.WORD,
+                source.slice(start),
+                new Span(start, source.position()));
     }
 
-    // Build an error with message and position
-    private IllegalArgumentException error(String msg, Position at) {
-        return new IllegalArgumentException(msg + " at " + at);
+    private Token readSymbol() {
+
+        Position start = source.position();
+        source.next();
+
+        if (!source.eof() && source.cursor() == '=') {
+            source.next();
+        }
+
+        return new Token(
+                TokenKind.SYMBOL,
+                source.slice(start),
+                new Span(start, source.position()));
+    }
+
+    private void skipLineComment() {
+        while (!source.eof() && source.cursor() != '\n') {
+            source.next();
+        }
     }
 }

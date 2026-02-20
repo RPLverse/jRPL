@@ -6,40 +6,41 @@
 
 package org.jrpl.compiler.lexer;
 
-import org.jrpl.scan.Position;
 import org.jrpl.scan.Span;
 
 /**
- * Single lexical token produced by the {@link Lexer}.
+ * Token represents a single lexical unit produced by the lexer.
  *
- * @param type token kind
- * @param lexeme raw text
- * @param value optional numeric value (for NUMBER), else NaN
- * @param span source span of the token
+ * Tokens are now generic: the lexer does not know which
+ * words are instructions.
  */
-public record Token(TokenType type, String lexeme, double value, Span span) {
+public final class Token {
+
+    /** The token category. */
+    public final TokenKind kind;
+
+    /** The raw lexeme text. */
+    public final String lexeme;
+
+    /** The source span of the token. */
+    public final Span span;
 
     /**
-     * Creates a non-numeric token (keyword, operator, delimiter).
+     * Creates a new token.
      *
-     * @param t   token type
-     * @param s   lexeme string
-     * @param sp  span in the source
-     * @return a new {@code Token}
+     * @param kind the token kind
+     * @param lexeme the raw token text
+     * @param span the source span
      */
-    public static Token of(TokenType t, String s, Span sp) {
-        return new Token(t, s, Double.NaN, sp);
+    public Token(TokenKind kind, String lexeme, Span span) {
+        this.kind = kind;
+        this.lexeme = lexeme;
+        this.span = span;
     }
 
-    /**
-     * Creates a numeric token with its parsed {@code double} value.
-     *
-     * @param s   lexeme string (e.g. "66", "3.14")
-     * @param v   numeric value parsed from the lexeme
-     * @param sp  span in the source
-     * @return a new {@code Token}
-     */
-    public static Token number(String s, double v, Span sp) {
-        return new Token(TokenType.NUMBER, s, v, sp);
+    @Override
+    public String toString() {
+        return kind + "(" + lexeme + ")";
     }
 }
+

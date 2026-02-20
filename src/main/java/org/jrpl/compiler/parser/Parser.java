@@ -6,32 +6,24 @@
 
 package org.jrpl.compiler.parser;
 
-import org.jrpl.compiler.ir.*;
-import org.jrpl.compiler.lexer.*;
+import org.jrpl.compiler.ir.Instruction;
+import org.jrpl.compiler.ir.PushConst;
+import org.jrpl.compiler.lexer.Lexer;
+import org.jrpl.compiler.lexer.Token;
+import org.jrpl.compiler.lexer.TokenKind;
+import org.jrpl.lang.InstructionRegistry;
 
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.jrpl.compiler.lexer.TokenType.*;
-
 /**
- * Minimal recursive-descent parser from tokens to IR.
+ * Registry-driven parser from tokens to IR.
  *
- * <p>Grammar:
- * <pre>
- * program := ( {@code <<} instr* {@code >>} )? EOF
- * instr   := NUMBER
- *         |  DROP | DUP | SWAP
- *         |  {@code +} | {@code -} | {@code *} | {@code /} | {@code ^}
- *         |  {@literal >} | {@literal <} | {@code >=} | {@code <=} | {@code ==} | {@code !=}
- *         |  IF THEN instr* (ELSE instr*)? END
- * </pre>
+ * <p>The parser does not hardcode instruction names.
+ * All words and symbols are resolved through the provided registry.
  *
- * <p>Notes:
- * <ul>
- *   <li>If {@code <<} is present, a matching {@code >>} is required.</li>
- *   <li>If {@code <<} is absent, a stray {@code >>} is rejected.</li>
- * </ul>
+ * <p>The registry must be created once by the compiler pipeline and
+ * shared consistently with the backend.
  */
 public final class Parser {
 
@@ -39,152 +31,174 @@ public final class Parser {
     private final List<Token> tokens;
     private int i = 0;
 
+    // Registry used to resolve instructions
+    private final InstructionRegistry registry;
+
     /**
-     * Creates a new parser over a token stream.
+     * Creates a new parser over a token stream using a caller-provided registry.
      *
-     * @param tokens tokens produced by the lexer (must end with {@code EOF})
+     * @param tokens token stream
+     * @param registry instruction registry
      */
-    public Parser(List<Token> tokens) {
+    public Parser(List<Token> tokens, InstructionRegistry registry) {
+
+        // Store parser inputs
         this.tokens = tokens;
+        this.registry = registry;
     }
 
     /**
-     * Parses a complete program.
+     * Parses an entire program into IR.
      *
-     * @return the IR instruction sequence for the whole program
-     * @throws IllegalArgumentException if the token stream is syntactically invalid
+     * @return list of IR instructions
      */
     public List<Instruction> parseProgram() {
 
-        // Track whether the program is delimited with '<<' ... '>>'
-        boolean hasLShift = match(LSHIFT);
-
-        // Accumulates the parsed instructions
+        // Parse until end of token list
         List<Instruction> out = new ArrayList<>();
-
-        // Parse instructions until '>>' or EOF
-        while (!check(RSHIFT) && !check(EOF)) {
-            out.add(parseInstr());
+        while (!isAtEnd()) {
+            parseInstruction(out);
         }
 
-        // Enforce delimiter pairing rules
-        if (hasLShift) {
-
-            // If program started with '<<', require a closing '>>'
-            expect(RSHIFT, "'>>'");
-
-        } else if (check(RSHIFT)) {
-
-            // Found '>>' without a matching '<<'
-            throw error("Unexpected '>>' without matching '<<'");
-        }
-
-        // End of input is always required
-        expect(EOF, "end of input");
         return out;
     }
 
-    // Parse a single instruction based on the current token
-    private Instruction parseInstr() {
+    /**
+     * Parses a macro expansion inline using the same registry.
+     *
+     * @param source macro expansion text
+     * @param out IR output list
+     */
+    public void parseInline(String source, List<Instruction> out) {
 
-        // Dispatch based on current token type
-        Token t = peek();
-        switch (t.type()) {
+        // Lex the expansion source
+        List<Token> macroTokens = new Lexer(source).lex();
 
-            // Literals and stack ops
-            case NUMBER -> { advance(); return new PushConst(t.value()); }
-            case DROP   -> { advance(); return Drop.INSTANCE; }
-            case DUP    -> { advance(); return Dup.INSTANCE; }
-            case SWAP   -> { advance(); return Swap.INSTANCE; }
+        // Parse expansion using the same registry
+        Parser subParser = new Parser(macroTokens, registry);
 
-            // Arithmetic operators
-            case PLUS   -> { advance(); return new BinOp(BinOp.Kind.ADD); }
-            case MINUS  -> { advance(); return new BinOp(BinOp.Kind.SUB); }
-            case STAR   -> { advance(); return new BinOp(BinOp.Kind.MUL); }
-            case SLASH  -> { advance(); return new BinOp(BinOp.Kind.DIV); }
-            case CARET  -> { advance(); return new BinOp(BinOp.Kind.POW); }
-
-            // Comparison operators
-            case GT     -> { advance(); return new CmpOp(CmpOp.Kind.GT); }
-            case LT     -> { advance(); return new CmpOp(CmpOp.Kind.LT); }
-            case GE     -> { advance(); return new CmpOp(CmpOp.Kind.GE); }
-            case LE     -> { advance(); return new CmpOp(CmpOp.Kind.LE); }
-            case EQ     -> { advance(); return new CmpOp(CmpOp.Kind.EQ); }
-            case NE     -> { advance(); return new CmpOp(CmpOp.Kind.NE); }
-
-            // Control flow
-            case IF     -> { return parseIf(); }
-
-            // Unexpected token
-            default -> throw error("Unexpected token");
-        }
+        // Append IR result
+        out.addAll(subParser.parseProgram());
     }
 
-    // Parse an IF...THEN...[ELSE]...END block
-    private Instruction parseIf() {
+    // ============================================================
+    // Control form helpers
+    // ============================================================
 
-        // Expect IF THEN
-        expect(IF, "'IF'");
-        expect(THEN, "'THEN'");
+    /**
+     * Returns true if the next token is a WORD matching the given keyword.
+     *
+     * @param keyword the keyword text
+     * @return true if matched
+     */
+    public boolean peekWord(String keyword) {
 
-        // Parse THEN branch until ELSE or END
-        List<Instruction> thenBranch = new ArrayList<>();
-        while (!check(ELSE) && !check(END)) {
-            thenBranch.add(parseInstr());
+        // Stop if at EOF
+        if (isAtEnd()) {
+            return false;
         }
 
-        // Optionally parse ELSE branch
-        List<Instruction> elseBranch = null;
-        if (match(ELSE)) {
-            elseBranch = new ArrayList<>();
-            while (!check(END)) {
-                elseBranch.add(parseInstr());
-            }
+        Token t = tokens.get(i);
+
+        return t.kind == TokenKind.WORD && t.lexeme.equals(keyword);
+    }
+
+    /**
+     * Consumes the next token and verifies it is the given keyword.
+     *
+     * @param keyword expected keyword
+     */
+    public void expectWord(String keyword) {
+
+        // Ensure next token matches
+        if (!peekWord(keyword)) {
+            throw new IllegalArgumentException("Expected keyword: " + keyword);
         }
 
-        // Expect END and build IfElse node
-        expect(END, "'END'");
-        return new IfElse(thenBranch, elseBranch);
-    }
-
-    // Look at current token without consuming it
-    private Token peek() {
-        return tokens.get(i);
-    }
-
-    // Check if current token matches expected type
-    private boolean check(TokenType t) {
-        return peek().type() == t;
-    }
-
-    // Consume current token and advance
-    private Token advance() {
-        return tokens.get(i++);
-    }
-
-    // Match and consume token if type matches
-    private boolean match(TokenType t) {
-        if (check(t)) {
-            advance();
-            return true;
-        }
-        return false;
-    }
-
-    // Expect specific token type or throw error
-    private void expect(TokenType t, String ctx) {
-        if (!check(t)) throw error("Expected " + ctx);
+        // Consume keyword
         advance();
     }
 
-    // Create parser error with current token and span
-    private IllegalArgumentException error(String msg) {
-        Token t = peek();
-        String near = t.lexeme();
-        String where = t.span().toString();
+    /**
+     * Parses instructions until one of the stop keywords is encountered.
+     *
+     * @param out branch output list
+     * @param stopKeywords stopping keywords
+     */
+    public void parseUntilKeyword(List<Instruction> out, String... stopKeywords) {
 
-        // Example: "Parse error: Expected 'THEN' near token 'ELSE' at line 1:10 - line 1:14"
-        return new IllegalArgumentException("Parse error: " + msg
-                + " near token '" + near + "' at " + where);
+        // Parse until stop token or EOF
+        while (!isAtEnd()) {
+
+            // Stop if we reached a stop keyword
+            for (String kw : stopKeywords) {
+                if (peekWord(kw)) {
+                    return;
+                }
+            }
+
+            // Otherwise parse next instruction
+            parseInstruction(out);
+        }
+
+        throw new IllegalArgumentException("Unexpected EOF inside control form");
+    }
+
+    // ============================================================
+    // Instruction parsing
+    // ============================================================
+
+    /** Parses a single instruction into IR. */
+    private void parseInstruction(List<Instruction> out) {
+
+        // Read next token
+        Token token = advance();
+
+        // Ignore optional program delimiters
+        if (token.kind == TokenKind.PROGRAM_START) {
+            return;
+        }
+
+        if (token.kind == TokenKind.PROGRAM_END) {
+            return;
+        }
+
+        // Numeric literal pushes a constant
+        if (token.kind == TokenKind.NUMBER) {
+
+            // Parse numeric value
+            double value = Double.parseDouble(token.lexeme);
+
+            out.add(new PushConst(value));
+            return;
+        }
+
+        // Word or symbol must be a registered instruction
+        if (token.kind == TokenKind.WORD || token.kind == TokenKind.SYMBOL) {
+
+            // Lookup instruction spec
+            var spec = registry.lookup(token.lexeme);
+
+            // Delegate parse behavior to spec
+            spec.parseAction().parse(this, out);
+            return;
+        }
+
+        throw new IllegalArgumentException("Unexpected token: " + token);
+    }
+
+    // ============================================================
+    // Token helpers
+    // ============================================================
+
+    /** Returns true if we reached EOF. */
+    private boolean isAtEnd() {
+        return i >= tokens.size();
+    }
+
+    /** Advances and returns the next token. */
+    private Token advance() {
+        return tokens.get(i++);
     }
 }
+

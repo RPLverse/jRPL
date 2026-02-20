@@ -9,42 +9,43 @@ package org.jrpl.compiler;
 import org.jrpl.compiler.codegen.ClassEmitter;
 import org.jrpl.compiler.ir.Instruction;
 import org.jrpl.compiler.lexer.Lexer;
-import org.jrpl.compiler.lexer.Token;
 import org.jrpl.compiler.parser.Parser;
+import org.jrpl.lang.InstructionRegistry;
 
 import java.util.List;
 
 /**
- * Entry point for the jRPL compilation pipeline.
+ * Compiler entry point for the jRPL pipeline.
  *
- * <p>Transforms RPL source code into bytecode by performing:
- * <ul>
- *   <li>Lexical analysis ({@link Lexer})</li>
- *   <li>Parsing into IR ({@link Parser})</li>
- *   <li>Bytecode generation ({@link ClassEmitter})</li>
- * </ul>
- *
- * <p>This class is not instantiable, all functionality is exposed through static methods.
+ * <p>The compiler creates a single instruction registry and shares it
+ * consistently across parsing and code generation.
  */
 public final class Compiler {
 
-    // Prevent instantiation
-    private Compiler() {
-    }
-
     /**
-     * Compiles RPL source code into a bytecode class file.
+     * Compiles a source program into JVM bytecode.
      *
-     * @param source the RPL source code
-     * @param internalClassName bytecode-internal class name (e.g. {@code org/jrpl/gen/Demo})
-     * @param withMain whether to generate a {@code public static void main(String[])} method
-     * @return compiled class bytes
+     * @param source raw program text
+     * @param internalClassName JVM internal class name
+     * @param withMain whether to generate a main method
+     * @return compiled class bytecode
      */
-    public static byte[] compile(String source, String internalClassName, boolean withMain) {
+    public static byte[] compile(String source,
+                                 String internalClassName,
+                                 boolean withMain) {
 
-        // Lex source, parse into IR and generate bytecode
-        List<Token> tokens = new Lexer(source).lex();
-        List<Instruction> ir = new Parser(tokens).parseProgram();
-        return new ClassEmitter(internalClassName, withMain).emit(ir);
+        // Create the shared language registry
+        InstructionRegistry registry = InstructionRegistry.standard();
+
+        // Lex the source program
+        var tokens = new Lexer(source).lex();
+
+        // Parse using the shared registry
+        Parser parser = new Parser(tokens, registry);
+        List<Instruction> ir = parser.parseProgram();
+
+        // Emit class bytecode using the same registry
+        return ClassEmitter.emit(internalClassName, withMain, ir, registry);
     }
 }
+
